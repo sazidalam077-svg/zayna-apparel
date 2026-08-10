@@ -7,7 +7,7 @@ export default function Hero() {
     <section
       className="relative z-0 flex min-h-[100svh] w-full items-center justify-center overflow-hidden bg-cover bg-[center_center]"
       style={{
-        backgroundImage: "url('/images/hero.jpeg')",
+        backgroundImage: "url('/images/hero.png')",
       }}
     >
       {/* Dark Overlay */}
