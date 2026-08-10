@@ -48,8 +48,7 @@ export async function generateMetadata({
       `Buy ${product.name} from Zayna Studio.`,
 
     alternates: {
-      canonical:
-        `https://zaynastudio.store/products/${product.id}`,
+      canonical: `https://www.zaynastudio.store/products/${product.id}`,
     },
 
     openGraph: {
@@ -59,8 +58,7 @@ export async function generateMetadata({
         product.description ||
         "Premium clothing from Zayna Studio.",
 
-      url:
-        `https://zaynastudio.store/products/${product.id}`,
+      url: `https://www.zaynastudio.store/products/${product.id}`,
 
       images: productImages.map(
         (image) => ({
@@ -166,7 +164,7 @@ export default async function ProductPage({
         "Offer",
 
       url:
-        `https://zaynastudio.store/products/${product.id}`,
+        `https://www.zaynastudio.store/products/${product.id}`,
 
       priceCurrency:
         "NPR",

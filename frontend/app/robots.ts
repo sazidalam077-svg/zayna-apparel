@@ -15,6 +15,7 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
     ],
-    sitemap: "https://zaynastudio.store/sitemap.xml",
+
+    sitemap: "https://www.zaynastudio.store/sitemap.xml",
   };
 }

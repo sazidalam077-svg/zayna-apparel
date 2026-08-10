@@ -23,7 +23,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(
-    "https://zaynastudio.store"
+    "https://www.zaynastudio.store"
   ),
 
   title: {
@@ -66,7 +66,7 @@ export const metadata: Metadata = {
     description:
       "Premium oversized clothing designed for confidence and everyday comfort.",
 
-    url: "https://zaynastudio.store",
+    url: "https://www.zaynastudio.store",
 
     siteName: "Zayna Studio",
 

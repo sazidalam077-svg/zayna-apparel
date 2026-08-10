@@ -88,7 +88,7 @@ export async function POST(req: Request) {
           <br>
 
           <a
-            href="https://zaynastudio.store/orders/${orderId}"
+            href="https://www.zaynastudio.store/orders/${orderId}"
             style="
               display:inline-block;
               background:black;

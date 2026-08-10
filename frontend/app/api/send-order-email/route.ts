@@ -124,7 +124,7 @@ ${address}
 <div style="margin-top:40px;text-align:center;">
 
 <a
-href="https://zaynastudio.store/orders/${orderId}"
+href="https://www.zaynastudio.store/orders/${orderId}"
 style="
 display:inline-block;
 background:#000;
@@ -200,7 +200,7 @@ We'll notify you again when your order ships.
     <br>
 
     <a
-      href="https://zaynastudio.store/admin/orders"
+      href="https://www.zaynastudio.store/admin/orders"
       style="
       background:black;
       color:white;
