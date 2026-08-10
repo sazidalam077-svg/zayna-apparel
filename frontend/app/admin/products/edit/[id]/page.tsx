@@ -5,58 +5,96 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
 
-type Product = {
-  id: number;
-  name: string;
-  image: string;
-  category: string;
-  price: number;
-  stock: number;
-  status: "Active" | "Inactive";
-  sizes: string[];
-  colors: string[];
-};
+import {
+  getProductById,
+  updateProduct,
+} from "@/lib/productService";
+
+type ProductStatus = "Active" | "Inactive";
 
 export default function EditProductPage() {
   const params = useParams();
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState("");
   const [category, setCategory] = useState("T-Shirts");
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
   const [image, setImage] = useState("");
-  const [status, setStatus] = useState<"Active" | "Inactive">("Active");
+  const [description, setDescription] = useState("");
+
+  const [status, setStatus] =
+    useState<ProductStatus>("Active");
+
   const [sizes, setSizes] = useState<string[]>([]);
-const [colors, setColors] = useState<string[]>([]);
+  const [colors, setColors] = useState<string[]>([]);
+
+  /* =========================================
+     LOAD PRODUCT FROM SUPABASE
+  ========================================= */
 
   useEffect(() => {
-    const products: Product[] = JSON.parse(
-      localStorage.getItem("zayna-products") || "[]"
-    );
+    async function loadProduct() {
+      const id = Number(params.id);
 
-    const product = products.find(
-      (p) => String(p.id) === String(params.id)
-    );
+      if (!id) {
+        toast.error("Invalid product ID.");
+        router.push("/admin/products");
+        return;
+      }
 
-    if (!product) {
-      toast.error("Product not found.");
-      router.push("/admin/products");
-      return;
+      try {
+        setLoading(true);
+
+        const product = await getProductById(id);
+
+        if (!product) {
+          toast.error("Product not found.");
+          router.push("/admin/products");
+          return;
+        }
+
+        setName(product.name);
+        setCategory(product.category);
+        setPrice(String(product.price));
+        setStock(String(product.stock));
+        setImage(product.image);
+        setDescription(product.description || "");
+        setSizes(product.sizes || []);
+        setColors(product.colors || []);
+
+        /*
+         * Product status is determined from stock.
+         * Active means the product is available.
+         */
+        setStatus(
+          product.stock > 0
+            ? "Active"
+            : "Inactive"
+        );
+      } catch (error) {
+        console.error(
+          "Failed to load product:",
+          error
+        );
+
+        toast.error(
+          "Failed to load product."
+        );
+      } finally {
+        setLoading(false);
+      }
     }
 
-    setName(product.name);
-    setCategory(product.category);
-    setPrice(product.price.toString());
-    setStock(product.stock.toString());
-    setImage(product.image);
-    setStatus(product.status);
-    setSizes(product.sizes || []);
-    setColors(product.colors || []);
-    setLoading(false);
+    loadProduct();
   }, [params.id, router]);
+
+  /* =========================================
+     IMAGE UPLOAD
+  ========================================= */
 
   const handleImageUpload = (
     e: React.ChangeEvent<HTMLInputElement>
@@ -73,71 +111,129 @@ const [colors, setColors] = useState<string[]>([]);
 
     reader.readAsDataURL(file);
   };
+
+  /* =========================================
+     SIZE
+  ========================================= */
+
   const toggleSize = (size: string) => {
-  if (sizes.includes(size)) {
-    setSizes(sizes.filter((s) => s !== size));
-  } else {
-    setSizes([...sizes, size]);
-  }
-};
+    setSizes((prev) =>
+      prev.includes(size)
+        ? prev.filter((item) => item !== size)
+        : [...prev, size]
+    );
+  };
 
-const toggleColor = (color: string) => {
-  if (colors.includes(color)) {
-    setColors(colors.filter((c) => c !== color));
-  } else {
-    setColors([...colors, color]);
-  }
-};
+  /* =========================================
+     COLOR
+  ========================================= */
 
-  const updateProduct = () => {
-    if (!name || !price || !stock || !image) {
-      toast.error("Please fill in all required fields.");
+  const toggleColor = (color: string) => {
+    setColors((prev) =>
+      prev.includes(color)
+        ? prev.filter((item) => item !== color)
+        : [...prev, color]
+    );
+  };
+
+  /* =========================================
+     UPDATE PRODUCT
+  ========================================= */
+
+  const handleUpdate = async () => {
+    if (!name.trim()) {
+      toast.error("Please enter product name.");
       return;
     }
 
-    const products: Product[] = JSON.parse(
-      localStorage.getItem("zayna-products") || "[]"
-    );
+    if (!price || Number(price) < 0) {
+      toast.error("Please enter a valid price.");
+      return;
+    }
 
-    const updatedProducts = products.map((product) =>
-      String(product.id) === String(params.id)
-        ? {
-             ...product,
-  name,
-  category,
-  image,
-  price: Number(price),
-  stock: Number(stock),
-  status,
-  sizes,
-  colors,
-          }
-        : product
-    );
+    if (stock === "" || Number(stock) < 0) {
+      toast.error("Please enter a valid stock.");
+      return;
+    }
 
-    localStorage.setItem(
-      "zayna-products",
-      JSON.stringify(updatedProducts)
-    );
+    if (!image) {
+      toast.error("Please add a product image.");
+      return;
+    }
 
-    toast.success("Product updated successfully!");
+    const id = Number(params.id);
 
-    router.push("/admin/products");
+    if (!id) {
+      toast.error("Invalid product ID.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+
+      await updateProduct(id, {
+        name: name.trim(),
+        category,
+        price: Number(price),
+        stock: Number(stock),
+        image,
+        description: description.trim(),
+        sizes,
+        colors,
+      });
+
+      toast.success(
+        "Product updated successfully!"
+      );
+
+      /*
+       * Go back to products after Supabase
+       * confirms the update.
+       */
+      router.push("/admin/products");
+
+      router.refresh();
+    } catch (error) {
+      console.error(
+        "Update product error:",
+        error
+      );
+
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to update product."
+      );
+    } finally {
+      setSaving(false);
+    }
   };
+
+  /* =========================================
+     LOADING
+  ========================================= */
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center">
-        <h1 className="text-3xl font-bold">
-          Loading...
-        </h1>
+      <main className="min-h-screen bg-gray-100 px-6 py-32">
+        <div className="mx-auto max-w-5xl rounded-2xl bg-white p-10 text-center shadow">
+          <p className="text-lg font-semibold">
+            Loading product...
+          </p>
+        </div>
       </main>
     );
   }
 
+  /* =========================================
+     PAGE
+  ========================================= */
+
   return (
-    <main className="min-h-screen bg-gray-100 p-10 text-black">
-      <div className="mx-auto max-w-3xl">
+    <main className="min-h-screen bg-gray-100 px-6 py-12">
+      <div className="mx-auto max-w-5xl">
+
+        {/* Header */}
 
         <div className="mb-8 flex items-center justify-between">
 
@@ -147,16 +243,20 @@ const toggleColor = (color: string) => {
 
           <Link
             href="/admin/products"
-            className="rounded-lg bg-black px-5 py-3 text-white"
+            className="rounded-lg bg-black px-5 py-3 font-semibold text-white transition hover:bg-gray-800"
           >
             Back
           </Link>
 
         </div>
 
+        {/* Form */}
+
         <div className="rounded-2xl bg-white p-8 shadow">
 
           <div className="space-y-6">
+
+            {/* Product Name */}
 
             <div>
               <label className="mb-2 block font-semibold">
@@ -165,10 +265,15 @@ const toggleColor = (color: string) => {
 
               <input
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border p-3"
+                onChange={(e) =>
+                  setName(e.target.value)
+                }
+                className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
+                placeholder="Product name"
               />
             </div>
+
+            {/* Category */}
 
             <div>
               <label className="mb-2 block font-semibold">
@@ -180,16 +285,29 @@ const toggleColor = (color: string) => {
                 onChange={(e) =>
                   setCategory(e.target.value)
                 }
-                className="w-full rounded-lg border p-3"
+                className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
               >
-                <option>T-Shirts</option>
-                <option>Oversized</option>
-                <option>Hoodies</option>
-                <option>Linen Pants</option>
+                <option value="T-Shirts">
+                  T-Shirts
+                </option>
+
+                <option value="Oversized">
+                  Oversized
+                </option>
+
+                <option value="Hoodies">
+                  Hoodies
+                </option>
+
+                <option value="Accessories">
+                  Accessories
+                </option>
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-5">
+            {/* Price + Stock */}
+
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
 
               <div>
                 <label className="mb-2 block font-semibold">
@@ -198,11 +316,12 @@ const toggleColor = (color: string) => {
 
                 <input
                   type="number"
+                  min="0"
                   value={price}
                   onChange={(e) =>
                     setPrice(e.target.value)
                   }
-                  className="w-full rounded-lg border p-3"
+                  className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
                 />
               </div>
 
@@ -213,64 +332,41 @@ const toggleColor = (color: string) => {
 
                 <input
                   type="number"
+                  min="0"
                   value={stock}
                   onChange={(e) =>
                     setStock(e.target.value)
                   }
-                  className="w-full rounded-lg border p-3"
+                  className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
                 />
+
+                <p className="mt-2 text-sm text-gray-500">
+                  Current stock:{" "}
+                  {Number(stock) || 0}
+                </p>
               </div>
 
             </div>
 
-{/* Sizes */}
+            {/* Description */}
 
-<div>
-  <label className="mb-3 block font-semibold">
-    Available Sizes
-  </label>
+            <div>
+              <label className="mb-2 block font-semibold">
+                Description
+              </label>
 
-  <div className="flex flex-wrap gap-3">
-    {["S", "M", "L", "XL", "XXL"].map((size) => (
-      <button
-        key={size}
-        type="button"
-        onClick={() => toggleSize(size)}
-        className={`rounded-lg border px-5 py-3 transition ${
-          sizes.includes(size)
-            ? "bg-black text-white"
-            : "bg-white"
-        }`}
-      >
-        {size}
-      </button>
-    ))}
-  </div>
-</div>
-{/* Colors */}
+              <textarea
+                value={description}
+                onChange={(e) =>
+                  setDescription(e.target.value)
+                }
+                rows={5}
+                className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
+                placeholder="Product description"
+              />
+            </div>
 
-<div>
-  <label className="mb-3 block font-semibold">
-    Available Colors
-  </label>
-
-  <div className="flex flex-wrap gap-3">
-    {["Black", "White", "Coffee", "Cream"].map((color) => (
-      <button
-        key={color}
-        type="button"
-        onClick={() => toggleColor(color)}
-        className={`rounded-lg border px-5 py-3 transition ${
-          colors.includes(color)
-            ? "bg-black text-white"
-            : "bg-white"
-        }`}
-      >
-        {color}
-      </button>
-    ))}
-  </div>
-</div>
+            {/* Image */}
 
             <div>
               <label className="mb-2 block font-semibold">
@@ -281,17 +377,21 @@ const toggleColor = (color: string) => {
                 type="file"
                 accept="image/*"
                 onChange={handleImageUpload}
-                className="w-full rounded-lg border p-3"
+                className="w-full rounded-lg border border-gray-300 p-3"
               />
 
               {image && (
-                <img
-                  src={image}
-                  alt="Preview"
-                  className="mt-5 h-52 w-52 rounded-xl border object-cover"
-                />
+                <div className="mt-5">
+                  <img
+                    src={image}
+                    alt="Product preview"
+                    className="h-52 w-52 rounded-xl border object-cover"
+                  />
+                </div>
               )}
             </div>
+
+            {/* Status */}
 
             <div>
               <label className="mb-2 block font-semibold">
@@ -302,21 +402,104 @@ const toggleColor = (color: string) => {
                 value={status}
                 onChange={(e) =>
                   setStatus(
-                    e.target.value as "Active" | "Inactive"
+                    e.target.value as ProductStatus
                   )
                 }
-                className="w-full rounded-lg border p-3"
+                className="w-full rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
               >
-                <option>Active</option>
-                <option>Inactive</option>
+                <option value="Active">
+                  Active
+                </option>
+
+                <option value="Inactive">
+                  Inactive
+                </option>
               </select>
+
+              <p className="mt-2 text-sm text-gray-500">
+                Stock status is automatically calculated
+                from the stock quantity.
+              </p>
             </div>
 
+            {/* Sizes */}
+
+            <div>
+              <label className="mb-3 block font-semibold">
+                Sizes
+              </label>
+
+              <div className="flex flex-wrap gap-3">
+
+                {["XS", "S", "M", "L", "XL", "XXL"].map(
+                  (size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      onClick={() =>
+                        toggleSize(size)
+                      }
+                      className={`rounded-lg border px-5 py-2 font-semibold transition ${
+                        sizes.includes(size)
+                          ? "border-black bg-black text-white"
+                          : "border-gray-300 bg-white text-gray-700 hover:border-black"
+                      }`}
+                    >
+                      {size}
+                    </button>
+                  )
+                )}
+
+              </div>
+            </div>
+
+            {/* Colors */}
+
+            <div>
+              <label className="mb-3 block font-semibold">
+                Colors
+              </label>
+
+              <div className="flex flex-wrap gap-3">
+
+                {[
+                  "Black",
+                  "White",
+                  "Cream",
+                  "Brown",
+                  "Grey",
+                  "Beige",
+                ].map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() =>
+                      toggleColor(color)
+                    }
+                    className={`rounded-lg border px-5 py-2 font-semibold transition ${
+                      colors.includes(color)
+                        ? "border-black bg-black text-white"
+                        : "border-gray-300 bg-white text-gray-700 hover:border-black"
+                    }`}
+                  >
+                    {color}
+                  </button>
+                ))}
+
+              </div>
+            </div>
+
+            {/* Update */}
+
             <button
-              onClick={updateProduct}
-              className="w-full rounded-lg bg-green-600 py-4 text-lg font-semibold text-white hover:bg-green-700"
+              type="button"
+              onClick={handleUpdate}
+              disabled={saving}
+              className="w-full rounded-lg bg-green-600 py-4 text-lg font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-400"
             >
-              Update Product
+              {saving
+                ? "Updating Product..."
+                : "Update Product"}
             </button>
 
           </div>

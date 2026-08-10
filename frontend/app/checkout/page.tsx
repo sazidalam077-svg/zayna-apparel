@@ -49,6 +49,14 @@ export default function CheckoutPage() {
   const [checkoutReady, setCheckoutReady] =
     useState(false);
 
+  /* =========================================
+     IMPORTANT:
+     PREVENT DOUBLE ORDER SUBMISSION
+  ========================================= */
+
+  const [isPlacingOrder, setIsPlacingOrder] =
+    useState(false);
+
   useEffect(() => {
     const savedBuyNow =
       localStorage.getItem("zayna-buy-now");
@@ -144,13 +152,21 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     async function loadShipping() {
-      const rates = await getShippingRates();
+      try {
+        const rates =
+          await getShippingRates();
 
-      setShippingRates(rates);
+        setShippingRates(rates);
 
-      if (rates.length > 0) {
-        setSelectedProvince(
-          rates[0].province
+        if (rates.length > 0) {
+          setSelectedProvince(
+            rates[0].province
+          );
+        }
+      } catch (error) {
+        console.error(
+          "Failed to load shipping rates:",
+          error
         );
       }
     }
@@ -166,24 +182,32 @@ export default function CheckoutPage() {
     async function updateShipping() {
       if (!selectedProvince) return;
 
-      const rate = await getShippingRate(
-        selectedProvince
-      );
+      try {
+        const rate =
+          await getShippingRate(
+            selectedProvince
+          );
 
-      if (!rate) return;
+        if (!rate) return;
 
-      if (
-        subtotal >=
-        rate.free_shipping_over
-      ) {
-        setShippingPrice(0);
-      } else {
-        setShippingPrice(rate.price);
+        if (
+          subtotal >=
+          rate.free_shipping_over
+        ) {
+          setShippingPrice(0);
+        } else {
+          setShippingPrice(rate.price);
+        }
+
+        setEstimatedDelivery(
+          rate.estimated_days
+        );
+      } catch (error) {
+        console.error(
+          "Failed to update shipping:",
+          error
+        );
       }
-
-      setEstimatedDelivery(
-        rate.estimated_days
-      );
     }
 
     updateShipping();
@@ -207,32 +231,48 @@ export default function CheckoutPage() {
     async function loadDefaultAddress() {
       if (!user) return;
 
-      const address =
-        await getDefaultAddress(user.id);
+      try {
+        const address =
+          await getDefaultAddress(
+            user.id
+          );
 
-      if (!address) return;
+        if (!address) return;
 
-      setForm((prev) => ({
-        ...prev,
-        fullName:
-          address.full_name,
-        email:
-          user.email || "",
-        phone:
-          address.phone,
-        address:
-          address.address,
-        city:
-          address.city,
-        postalCode:
-          address.postal_code || "",
-        payment:
-          prev.payment,
-      }));
+        setForm((prev) => ({
+          ...prev,
 
-      setSelectedProvince(
-        address.province
-      );
+          fullName:
+            address.full_name,
+
+          email:
+            user.email || "",
+
+          phone:
+            address.phone,
+
+          address:
+            address.address,
+
+          city:
+            address.city,
+
+          postalCode:
+            address.postal_code || "",
+
+          payment:
+            prev.payment,
+        }));
+
+        setSelectedProvince(
+          address.province
+        );
+      } catch (error) {
+        console.error(
+          "Failed to load default address:",
+          error
+        );
+      }
     }
 
     loadDefaultAddress();
@@ -323,6 +363,18 @@ export default function CheckoutPage() {
   ========================================= */
 
   async function placeOrder() {
+    /*
+      IMPORTANT:
+      Prevent multiple clicks.
+
+      If an order is already being processed,
+      do absolutely nothing.
+    */
+
+    if (isPlacingOrder) {
+      return;
+    }
+
     if (!user) {
       toast.error(
         "Please login to continue."
@@ -361,49 +413,73 @@ export default function CheckoutPage() {
       return;
     }
 
-    /* =========================================
-       VERIFY STOCK
-    ========================================= */
+    /*
+      Lock the button BEFORE checking
+      stock / creating the order.
+    */
 
-    for (const item of checkoutItems) {
-      const latestProduct =
-        await getProductById(
-          item.id
-        );
-
-      if (!latestProduct) {
-        toast.error(
-          `${item.name} no longer exists.`
-        );
-
-        return;
-      }
-
-      if (
-        latestProduct.stock <= 0
-      ) {
-        toast.error(
-          `${item.name} is out of stock.`
-        );
-
-        return;
-      }
-
-      if (
-        item.quantity >
-        latestProduct.stock
-      ) {
-        toast.error(
-          `${item.name}: Only ${latestProduct.stock} left in stock.`
-        );
-
-        return;
-      }
-    }
+    setIsPlacingOrder(true);
 
     try {
       /* =========================================
+         VERIFY STOCK
+      ========================================= */
+
+      for (const item of checkoutItems) {
+        const latestProduct =
+          await getProductById(
+            item.id
+          );
+
+        if (!latestProduct) {
+          throw new Error(
+            `${item.name} no longer exists.`
+          );
+        }
+
+        const currentStock =
+          Number(
+            latestProduct.stock ?? 0
+          );
+
+        const requestedQuantity =
+          Number(
+            item.quantity ?? 0
+          );
+
+        if (currentStock <= 0) {
+          throw new Error(
+            `${item.name} is out of stock.`
+          );
+        }
+
+        if (
+          requestedQuantity <= 0
+        ) {
+          throw new Error(
+            `Invalid quantity for ${item.name}.`
+          );
+        }
+
+        if (
+          requestedQuantity >
+          currentStock
+        ) {
+          throw new Error(
+            `${item.name}: Only ${currentStock} left in stock.`
+          );
+        }
+      }
+
+      /* =========================================
          CREATE ORDER
+
+         IMPORTANT:
+         createOrder() is the ONLY place that
+         reduces product stock.
+
+         DO NOT call decreaseProductStock()
+         here.
       ========================================= */
 
       const order =
@@ -528,6 +604,11 @@ export default function CheckoutPage() {
           }
         );
       } catch (error) {
+        /*
+          Email failure should NOT cancel
+          the successfully-created order.
+        */
+
         console.error(
           "Failed to send confirmation email:",
           error
@@ -535,8 +616,13 @@ export default function CheckoutPage() {
       }
 
       /* =========================================
-         IMPORTANT:
-         BUY NOW should NOT clear the cart.
+         CLEAR CART
+
+         BUY NOW:
+         Do NOT clear normal cart.
+
+         NORMAL CART:
+         Clear cart after successful order.
       ========================================= */
 
       if (buyNowItem) {
@@ -554,15 +640,24 @@ export default function CheckoutPage() {
       router.push(
         "/checkout/success"
       );
-    } catch (error) {
+    } catch (error: any) {
       console.error(
         "Place order error:",
         error
       );
 
       toast.error(
-        "Failed to place order. Please try again."
+        error?.message ||
+          "Failed to place order. Please try again."
       );
+
+      /*
+        Unlock button if the order failed.
+
+        This allows the customer to try again.
+      */
+
+      setIsPlacingOrder(false);
     }
   }
 
@@ -876,6 +971,7 @@ export default function CheckoutPage() {
 
               {estimatedDelivery && (
                 <div className="flex justify-between text-sm text-gray-500">
+
                   <span>
                     Estimated Delivery
                   </span>
@@ -883,11 +979,13 @@ export default function CheckoutPage() {
                   <span>
                     {estimatedDelivery}
                   </span>
+
                 </div>
               )}
 
               {discount > 0 && (
                 <div className="flex justify-between text-green-600">
+
                   <span>
                     Coupon (
                     {couponCode})
@@ -897,6 +995,7 @@ export default function CheckoutPage() {
                     - NPR{" "}
                     {discount.toLocaleString()}
                   </span>
+
                 </div>
               )}
 
@@ -915,18 +1014,25 @@ export default function CheckoutPage() {
 
               </div>
 
+              {/* =================================
+                  PLACE ORDER BUTTON
+              ================================= */}
+
               <button
                 onClick={placeOrder}
                 disabled={
                   !checkoutReady ||
                   checkoutItems.length ===
-                    0
+                    0 ||
+                  isPlacingOrder
                 }
                 className="mt-6 w-full rounded-xl bg-black py-3 text-base font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:bg-gray-400 md:py-4 md:text-lg"
               >
-                {buyNowItem
-                  ? "Buy Now — Place Order"
-                  : "Place Order"}
+                {isPlacingOrder
+                  ? "Placing Order..."
+                  : buyNowItem
+                    ? "Buy Now — Place Order"
+                    : "Place Order"}
               </button>
 
             </div>

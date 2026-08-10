@@ -42,41 +42,93 @@ export type Order = {
 
 export async function createOrder(order: Order) {
   /*
-    1. Create order
+    1. CHECK STOCK FIRST
+
+    We check all products before creating
+    the order. This prevents creating an
+    order when stock is insufficient.
   */
 
-  const { data: createdOrder, error: orderError } =
-    await supabase
-      .from("orders")
-      .insert([
-        {
-          user_id: order.user_id,
-          customer: order.customer,
-          email: order.email,
-          phone: order.phone,
-          address: order.address,
+  for (const item of order.items) {
+    const { data: product, error: productError } =
+      await supabase
+        .from("products")
+        .select("id, name, stock")
+        .eq("id", item.id)
+        .single();
 
-          province: order.province,
-          estimated_delivery:
-            order.estimated_delivery,
+    if (productError) {
+      console.error(
+        "Failed to check product stock:",
+        productError
+      );
 
-          subtotal: order.subtotal,
-          shipping: order.shipping,
-          total: order.total,
+      throw productError;
+    }
 
-          payment: order.payment,
-          status: order.status,
-        },
-      ])
-      .select()
-      .single();
+    if (!product) {
+      throw new Error(
+        `Product ${item.id} not found.`
+      );
+    }
+
+    const currentStock = Number(product.stock ?? 0);
+    const requestedQuantity = Number(item.quantity ?? 0);
+
+    if (
+      !Number.isFinite(requestedQuantity) ||
+      requestedQuantity <= 0
+    ) {
+      throw new Error(
+        `Invalid quantity for ${item.name}.`
+      );
+    }
+
+    if (currentStock < requestedQuantity) {
+      throw new Error(
+        `Insufficient stock for ${item.name}. Only ${currentStock} item(s) available.`
+      );
+    }
+  }
+
+  /*
+    2. CREATE ORDER
+  */
+
+  const {
+    data: createdOrder,
+    error: orderError,
+  } = await supabase
+    .from("orders")
+    .insert([
+      {
+        user_id: order.user_id,
+        customer: order.customer,
+        email: order.email,
+        phone: order.phone,
+        address: order.address,
+
+        province: order.province,
+        estimated_delivery:
+          order.estimated_delivery,
+
+        subtotal: order.subtotal,
+        shipping: order.shipping,
+        total: order.total,
+
+        payment: order.payment,
+        status: order.status,
+      },
+    ])
+    .select()
+    .single();
 
   if (orderError) {
     throw orderError;
   }
 
   /*
-    2. Save order items
+    3. SAVE ORDER ITEMS
   */
 
   const orderItems = order.items.map((item) => ({
@@ -94,16 +146,16 @@ export async function createOrder(order: Order) {
   }));
 
   if (orderItems.length > 0) {
-    const { error: itemsError } =
-      await supabase
-        .from("order_items")
-        .insert(orderItems);
+    const {
+      error: itemsError,
+    } = await supabase
+      .from("order_items")
+      .insert(orderItems);
 
     if (itemsError) {
       /*
-        If order items fail, try to remove
-        the empty order so we don't leave
-        an incomplete order behind.
+        If order items fail, remove the
+        empty order.
       */
 
       await supabase
@@ -116,16 +168,24 @@ export async function createOrder(order: Order) {
   }
 
   /*
-    3. Reduce product stock
+    4. REDUCE STOCK — ONLY ONCE
+
+    IMPORTANT:
+    Stock is reduced here only.
+
+    Do NOT call decreaseProductStock()
+    again from the checkout after createOrder().
   */
 
   for (const item of order.items) {
-    const { data: product, error: productError } =
-      await supabase
-        .from("products")
-        .select("stock")
-        .eq("id", item.id)
-        .single();
+    const {
+      data: product,
+      error: productError,
+    } = await supabase
+      .from("products")
+      .select("stock")
+      .eq("id", item.id)
+      .single();
 
     if (productError) {
       console.error(
@@ -142,26 +202,45 @@ export async function createOrder(order: Order) {
       );
     }
 
+    const currentStock = Number(
+      product.stock ?? 0
+    );
+
+    const quantity = Number(
+      item.quantity ?? 0
+    );
+
     /*
-      Safety check before reducing stock.
+      Final safety check.
     */
 
-    if (product.stock < item.quantity) {
+    if (currentStock < quantity) {
       throw new Error(
         `Insufficient stock for ${item.name}.`
       );
     }
 
     const newStock =
-      product.stock - item.quantity;
+      currentStock - quantity;
 
-    const { error: stockError } =
-      await supabase
-        .from("products")
-        .update({
-          stock: Math.max(0, newStock),
-        })
-        .eq("id", item.id);
+    console.log(
+      "STOCK UPDATE",
+      {
+        productId: item.id,
+        oldStock: currentStock,
+        quantity,
+        newStock,
+      }
+    );
+
+    const {
+      error: stockError,
+    } = await supabase
+      .from("products")
+      .update({
+        stock: Math.max(0, newStock),
+      })
+      .eq("id", item.id);
 
     if (stockError) {
       console.error(
@@ -174,7 +253,7 @@ export async function createOrder(order: Order) {
   }
 
   /*
-    4. Clear user's cart
+    5. CLEAR USER CART
   */
 
   if (order.user_id) {
@@ -197,7 +276,10 @@ export async function createOrder(order: Order) {
 ========================================= */
 
 export async function getOrders() {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select("*")
     .order("created_at", {
@@ -224,7 +306,20 @@ export async function updateOrderStatus(
   id: number,
   status: string
 ) {
-  const { error } = await supabase
+  /*
+    IMPORTANT:
+    This function ONLY changes order status.
+
+    It does NOT change stock.
+
+    Stock restoration is handled only inside
+    updateOrderDetails() when an order becomes
+    Cancelled.
+  */
+
+  const {
+    error,
+  } = await supabase
     .from("orders")
     .update({
       status,
@@ -243,7 +338,16 @@ export async function updateOrderStatus(
 export async function deleteOrder(
   id: number
 ) {
-  const { error } = await supabase
+  /*
+    IMPORTANT:
+    Deleting an order does NOT restore stock.
+
+    Only cancelling an order restores stock.
+  */
+
+  const {
+    error,
+  } = await supabase
     .from("orders")
     .delete()
     .eq("id", id);
@@ -260,7 +364,10 @@ export async function deleteOrder(
 export async function getMyOrders(
   userId: string
 ) {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select("*")
     .eq("user_id", userId)
@@ -288,7 +395,10 @@ export async function getOrder(
   orderId: number,
   userId: string
 ) {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select("*")
     .eq("id", orderId)
@@ -314,7 +424,10 @@ export async function getOrder(
 export async function getOrderItems(
   orderId: number
 ) {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("order_items")
     .select("*")
     .eq("order_id", orderId);
@@ -339,25 +452,67 @@ export async function getOrderItems(
 export async function getOrderById(
   id: number
 ) {
-  const { data, error } = await supabase
-    .from("orders")
-    .select(`
-      *,
-      order_items (*)
-    `)
-    .eq("id", id)
-    .single();
+  const orderId = Number(id);
 
-  if (error) {
-    console.error(
-      "Get Order By ID Error:",
-      error
-    );
-
+  if (!Number.isInteger(orderId) || orderId <= 0) {
+    console.error("Get Order By ID Error: Invalid order ID:", id);
     return null;
   }
 
-  return data;
+  // Fetch the order separately.
+  // This avoids relying on Supabase's nested relationship detection.
+  const {
+    data: order,
+    error: orderError,
+  } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (orderError) {
+    console.error("Get Order By ID Error:", {
+      code: orderError.code,
+      message: orderError.message,
+      details: orderError.details,
+      hint: orderError.hint,
+    });
+    return null;
+  }
+
+  if (!order) {
+    console.error("Get Order By ID Error: Order not found:", orderId);
+    return null;
+  }
+
+  // Fetch order items separately instead of using
+  // .select(`*, order_items(*)`).
+  const {
+    data: items,
+    error: itemsError,
+  } = await supabase
+    .from("order_items")
+    .select("*")
+    .eq("order_id", orderId);
+
+  if (itemsError) {
+    console.error("Get Order Items For Order Error:", {
+      code: itemsError.code,
+      message: itemsError.message,
+      details: itemsError.details,
+      hint: itemsError.hint,
+    });
+
+    return {
+      ...order,
+      order_items: [],
+    };
+  }
+
+  return {
+    ...order,
+    order_items: items ?? [],
+  };
 }
 
 /* =========================================
@@ -365,7 +520,10 @@ export async function getOrderById(
 ========================================= */
 
 export async function getTopSellingProducts() {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("order_items")
     .select(`
       product_id,
@@ -396,11 +554,13 @@ export async function getTopSellingProducts() {
     }
 
     map.get(item.product_id).sold +=
-      item.quantity;
+      Number(item.quantity) || 0;
   });
 
   return [...map.values()]
-    .sort((a, b) => b.sold - a.sold)
+    .sort(
+      (a, b) => b.sold - a.sold
+    )
     .slice(0, 5);
 }
 
@@ -420,7 +580,7 @@ export async function updateOrderDetails(
   }
 ) {
   /*
-    Get current order information
+    Get current order information.
   */
 
   const {
@@ -439,8 +599,13 @@ export async function updateOrderDetails(
   }
 
   /*
-    Restore stock only once when
-    an order is cancelled.
+    RESTORE STOCK ONLY WHEN:
+
+    1. New status is Cancelled
+    2. Stock has NOT already been restored
+
+    This prevents stock from increasing
+    multiple times.
   */
 
   if (
@@ -448,7 +613,7 @@ export async function updateOrderDetails(
     !order.stock_restored
   ) {
     console.log(
-      "Restoring stock for order:",
+      "RESTORING STOCK FOR ORDER:",
       id
     );
 
@@ -481,9 +646,27 @@ export async function updateOrderDetails(
       }
 
       if (product) {
+        const currentStock =
+          Number(product.stock) || 0;
+
+        const quantity =
+          Number(item.quantity) || 0;
+
         const restoredStock =
-          product.stock +
-          item.quantity;
+          currentStock + quantity;
+
+        console.log(
+          "STOCK RESTORE",
+          {
+            productId:
+              item.product_id,
+            oldStock:
+              currentStock,
+            quantity,
+            newStock:
+              restoredStock,
+          }
+        );
 
         const {
           error: stockError,
@@ -503,6 +686,14 @@ export async function updateOrderDetails(
       }
     }
 
+    /*
+      Mark stock as restored.
+
+      This is extremely important.
+      If the admin edits the cancelled order
+      again, stock will NOT be added again.
+    */
+
     values = {
       ...values,
       stock_restored: true,
@@ -510,10 +701,12 @@ export async function updateOrderDetails(
   }
 
   /*
-    Update order
+    Update order.
   */
 
-  const { error } = await supabase
+  const {
+    error,
+  } = await supabase
     .from("orders")
     .update(values)
     .eq("id", id);
@@ -528,7 +721,10 @@ export async function updateOrderDetails(
 ========================================= */
 
 export async function getCustomers() {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select("*")
     .order("created_at", {
@@ -563,6 +759,7 @@ export async function getCustomers() {
       map.get(order.email);
 
     customer.orders += 1;
+
     customer.totalSpent +=
       Number(order.total);
 
@@ -585,7 +782,10 @@ export async function getCustomers() {
 export async function getCustomerOrders(
   email: string
 ) {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select(`
       *,
@@ -616,7 +816,10 @@ export async function getCustomerOrders(
 ========================================= */
 
 export async function getAnalytics() {
-  const { data, error } = await supabase
+  const {
+    data,
+    error,
+  } = await supabase
     .from("orders")
     .select("*");
 
@@ -641,7 +844,9 @@ export async function getAnalytics() {
     Array(12).fill(0);
 
   orders.forEach((order: any) => {
-    if (!order.created_at) return;
+    if (!order.created_at) {
+      return;
+    }
 
     const month = new Date(
       order.created_at
@@ -680,24 +885,25 @@ export async function getAnalytics() {
     This month's orders
   */
 
-  const thisMonth = orders.filter(
-    (order: any) => {
-      if (!order.created_at) {
-        return false;
+  const thisMonth =
+    orders.filter(
+      (order: any) => {
+        if (!order.created_at) {
+          return false;
+        }
+
+        const date = new Date(
+          order.created_at
+        );
+
+        return (
+          date.getMonth() ===
+            now.getMonth() &&
+          date.getFullYear() ===
+            now.getFullYear()
+        );
       }
-
-      const date = new Date(
-        order.created_at
-      );
-
-      return (
-        date.getMonth() ===
-          now.getMonth() &&
-        date.getFullYear() ===
-          now.getFullYear()
-      );
-    }
-  );
+    );
 
   /*
     Revenue calculations
@@ -705,7 +911,10 @@ export async function getAnalytics() {
 
   const totalRevenue =
     orders.reduce(
-      (sum: number, order: any) =>
+      (
+        sum: number,
+        order: any
+      ) =>
         sum +
         (Number(order.total) || 0),
       0
@@ -713,7 +922,10 @@ export async function getAnalytics() {
 
   const todayRevenue =
     today.reduce(
-      (sum: number, order: any) =>
+      (
+        sum: number,
+        order: any
+      ) =>
         sum +
         (Number(order.total) || 0),
       0
@@ -721,7 +933,10 @@ export async function getAnalytics() {
 
   const monthlyRevenueTotal =
     thisMonth.reduce(
-      (sum: number, order: any) =>
+      (
+        sum: number,
+        order: any
+      ) =>
         sum +
         (Number(order.total) || 0),
       0
