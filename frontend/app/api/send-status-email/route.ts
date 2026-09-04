@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     }
 
     await resend.emails.send({
-      from: "orders@zaynastudio.store",
+      from: "Zayna Studio <orders@zaynastudio.store>",
       to: email,
       subject: title,
       html: `

@@ -155,13 +155,13 @@ We'll notify you again when your order ships.
 `;
 
     await resend.emails.send({
-      from: "orders@zaynastudio.store",
+      from: "Zayna Studio <orders@zaynastudio.store>",
       to: email,
       subject: `Your Order #${orderId} is Confirmed 🎉`,
       html,
     });
     await resend.emails.send({
-  from: "orders@zaynastudio.store",
+  from: " Zayna Studio <orders@zaynastudio.store>",
   to: "zaynaofficial07@gmail.com", // Change if you use another admin email
   subject: `🛒 New Order #${orderId}`,
   html: `
