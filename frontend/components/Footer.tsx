@@ -144,13 +144,29 @@ export default function Footer() {
 
         </div>
 
+       
         {/* Bottom */}
         <div className="mt-10 border-t border-gray-800 pt-6 text-center text-xs leading-6 text-gray-500 sm:mt-12 sm:pt-8 sm:text-sm">
-          © {new Date().getFullYear()} Zayna Studio.
-          <span className="block sm:inline">
-            {" "}All Rights Reserved.
-          </span>
+          <p>
+            © {new Date().getFullYear()} Zayna Studio.
+            <span className="block sm:inline">
+              {" "}All Rights Reserved.
+            </span>
+          </p>
+
+          <p className="mt-2">
+            Designed &amp; Developed by{" "}
+            <a
+              href="https://sazidbuilds.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-gray-300 transition hover:text-white"
+            >
+              Sazid Alam
+            </a>
+          </p>
         </div>
+
 
       </div>
     </footer>
